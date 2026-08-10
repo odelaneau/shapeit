@@ -139,6 +139,14 @@ static_exe: CXXFLAG=-O2 -mavx2 -mfma -D__COMMIT_ID__=\"$(COMMIT_VERS)\" -D__COMM
 static_exe: LDFLAG=-O2
 static_exe: $(EXEFILE)
 
+rgc: HTSSRC=/mnt/efs_v2/agds_methods/users/olivier.delaneau/LIBS
+rgc: HTSLIB_INC=$(HTSSRC)/htslib-1.20
+rgc: HTSLIB_LIB=$(HTSSRC)/htslib-1.20/libhts.a
+rgc: BOOST_INC=/usr/include
+rgc: BOOST_LIB_IO=/usr/lib/x86_64-linux-gnu/libboost_iostreams.a
+rgc: BOOST_LIB_PO=/usr/lib/x86_64-linux-gnu/libboost_program_options.a
+rgc: $(BFILE)
+
 dnanexus: BOOST_INC=/usr/include
 dnanexus: BOOST_LIB_IO=/usr/lib/x86_64-linux-gnu/libboost_iostreams.a
 dnanexus: BOOST_LIB_PO=/usr/lib/x86_64-linux-gnu/libboost_program_options.a

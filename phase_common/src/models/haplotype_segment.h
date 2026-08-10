@@ -136,6 +136,7 @@ private:
 	double sumDProbs;
 	T g0[HAP_NUMBER], g1[HAP_NUMBER];
 	T nt, yt;
+	T mismatch;		//B9: cached mismatch (set once in ctor), reused by every kernel
 
 	//INLINED AND UNROLLED ROUTINES
 	void INIT_HOM();
@@ -173,12 +174,13 @@ template <typename T> inline
 void haplotype_segment<T>::INIT_HOM() {
 	bool ag = VAR_GET_HAP0(MOD2(curr_abs_locus), G->Variants[DIV2(curr_abs_locus)]);
 	const unsigned char * __restrict hrow = Hvar.row_ptr(curr_rel_locus+curr_rel_locus_offset);
+	T * __restrict pptr = prob.data();		//B1(b): hoist prob base so stores don't force a reload of the vector pointer
 	simd8<T> _sum = simd8<T>::splat(0.0f);
 	for(int k = 0, i = 0 ; k != n_cond_haps ; ++k, i += HAP_NUMBER) {
 		bool ah = hget(hrow, k);
-		simd8<T> _prob = simd8<T>::splat((ag==ah)?1.0f:M.ed/M.ee);
+		simd8<T> _prob = simd8<T>::splat((ag==ah)?1.0f:mismatch);
 		_sum = _sum + _prob;
-		_prob.store(&prob[i]);
+		_prob.store(pptr + i);
 	}
 	_sum.store(&probSumH[0]);
 	probSumT = hsum8(probSumH);
@@ -189,30 +191,32 @@ bool haplotype_segment<T>::RUN_HOM(char rare_allele) {
 	bool ag = VAR_GET_HAP0(MOD2(curr_abs_locus), G->Variants[DIV2(curr_abs_locus)]);
 	if (rare_allele < 0 || ag == rare_allele) {
 		const unsigned char * __restrict hrow = Hvar.row_ptr(curr_rel_locus+curr_rel_locus_offset);
+		T * __restrict pptr = prob.data();		//B1(b): hoist prob base out of the k-loop
 		simd8<T> _sum0 = simd8<T>::splat(0.0f), _sum1 = simd8<T>::splat(0.0f);
 		simd8<T> _sum2 = simd8<T>::splat(0.0f), _sum3 = simd8<T>::splat(0.0f);
 		simd8<T> _tFreq = simd8<T>::load(&probSumH[0]) * simd8<T>::splat(yt / (n_cond_haps * probSumT));
 		simd8<T> _nt = simd8<T>::splat(nt / probSumT);
-		simd8<T> _emit[2] = { simd8<T>::splat(1.0f), simd8<T>::splat(M.ed/M.ee) };
+		simd8<T> _emit[2] = { simd8<T>::splat(1.0f), simd8<T>::splat(mismatch) };
 		unsigned int n4 = n_cond_haps & ~3u, k = 0; int i = 0;
 		for( ; k < n4 ; k += 4, i += 4*HAP_NUMBER) {
-			bool ah0 = hget(hrow, k+0);
-			bool ah1 = hget(hrow, k+1);
-			bool ah2 = hget(hrow, k+2);
-			bool ah3 = hget(hrow, k+3);
-			simd8<T> _p0 = fmadd(simd8<T>::load(&prob[i+0*HAP_NUMBER]), _nt, _tFreq) * _emit[ag!=ah0];
-			simd8<T> _p1 = fmadd(simd8<T>::load(&prob[i+1*HAP_NUMBER]), _nt, _tFreq) * _emit[ag!=ah1];
-			simd8<T> _p2 = fmadd(simd8<T>::load(&prob[i+2*HAP_NUMBER]), _nt, _tFreq) * _emit[ag!=ah2];
-			simd8<T> _p3 = fmadd(simd8<T>::load(&prob[i+3*HAP_NUMBER]), _nt, _tFreq) * _emit[ag!=ah3];
+			unsigned int nib = (hrow[k>>3] >> (4 - (k & 4))) & 0xFu;	//B1(c): 1 load + constant-shift extract of the 4 lanes' alleles
+			bool ah0 = (nib >> 3) & 1;
+			bool ah1 = (nib >> 2) & 1;
+			bool ah2 = (nib >> 1) & 1;
+			bool ah3 =  nib       & 1;
+			simd8<T> _p0 = fmadd(simd8<T>::load(pptr+i+0*HAP_NUMBER), _nt, _tFreq) * _emit[ag!=ah0];
+			simd8<T> _p1 = fmadd(simd8<T>::load(pptr+i+1*HAP_NUMBER), _nt, _tFreq) * _emit[ag!=ah1];
+			simd8<T> _p2 = fmadd(simd8<T>::load(pptr+i+2*HAP_NUMBER), _nt, _tFreq) * _emit[ag!=ah2];
+			simd8<T> _p3 = fmadd(simd8<T>::load(pptr+i+3*HAP_NUMBER), _nt, _tFreq) * _emit[ag!=ah3];
 			_sum0 = _sum0 + _p0; _sum1 = _sum1 + _p1; _sum2 = _sum2 + _p2; _sum3 = _sum3 + _p3;
-			_p0.store(&prob[i+0*HAP_NUMBER]); _p1.store(&prob[i+1*HAP_NUMBER]);
-			_p2.store(&prob[i+2*HAP_NUMBER]); _p3.store(&prob[i+3*HAP_NUMBER]);
+			_p0.store(pptr+i+0*HAP_NUMBER); _p1.store(pptr+i+1*HAP_NUMBER);
+			_p2.store(pptr+i+2*HAP_NUMBER); _p3.store(pptr+i+3*HAP_NUMBER);
 		}
 		for( ; k != n_cond_haps ; ++k, i += HAP_NUMBER) {
 			bool ah = hget(hrow, k);
-			simd8<T> _p = fmadd(simd8<T>::load(&prob[i]), _nt, _tFreq) * _emit[ag!=ah];
+			simd8<T> _p = fmadd(simd8<T>::load(pptr+i), _nt, _tFreq) * _emit[ag!=ah];
 			_sum0 = _sum0 + _p;
-			_p.store(&prob[i]);
+			_p.store(pptr+i);
 		}
 		simd8<T> _sum = (_sum0 + _sum1) + (_sum2 + _sum3);
 		_sum.store(&probSumH[0]);
@@ -226,30 +230,33 @@ template <typename T> inline
 void haplotype_segment<T>::COLLAPSE_HOM() {
 	bool ag = VAR_GET_HAP0(MOD2(curr_abs_locus), G->Variants[DIV2(curr_abs_locus)]);
 	const unsigned char * __restrict hrow = Hvar.row_ptr(curr_rel_locus+curr_rel_locus_offset);
+	T * __restrict pptr = prob.data();				//B1(b): hoist prob base out of the k-loop
+	const T * __restrict psk = probSumK.data();		//B1(b): hoist probSumK base (read) so the prob store doesn't force a reload
 	simd8<T> _sum0 = simd8<T>::splat(0.0f), _sum1 = simd8<T>::splat(0.0f);
 	simd8<T> _sum2 = simd8<T>::splat(0.0f), _sum3 = simd8<T>::splat(0.0f);
 	simd8<T> _tFreq = simd8<T>::splat(yt / n_cond_haps);						//Check divide by probSumT here!
 	simd8<T> _nt = simd8<T>::splat(nt / probSumT);
-	simd8<T> _emit[2] = { simd8<T>::splat(1.0f), simd8<T>::splat(M.ed/M.ee) };
+	simd8<T> _emit[2] = { simd8<T>::splat(1.0f), simd8<T>::splat(mismatch) };
 	unsigned int n4 = n_cond_haps & ~3u, k = 0; int i = 0;
 	for( ; k < n4 ; k += 4, i += 4*HAP_NUMBER) {
-		bool ah0 = hget(hrow, k+0);
-		bool ah1 = hget(hrow, k+1);
-		bool ah2 = hget(hrow, k+2);
-		bool ah3 = hget(hrow, k+3);
-		simd8<T> _p0 = fmadd(simd8<T>::splat(probSumK[k+0]), _nt, _tFreq) * _emit[ag!=ah0];
-		simd8<T> _p1 = fmadd(simd8<T>::splat(probSumK[k+1]), _nt, _tFreq) * _emit[ag!=ah1];
-		simd8<T> _p2 = fmadd(simd8<T>::splat(probSumK[k+2]), _nt, _tFreq) * _emit[ag!=ah2];
-		simd8<T> _p3 = fmadd(simd8<T>::splat(probSumK[k+3]), _nt, _tFreq) * _emit[ag!=ah3];
+		unsigned int nib = (hrow[k>>3] >> (4 - (k & 4))) & 0xFu;	//B1(c): 1 load + constant-shift extract of the 4 lanes' alleles
+		bool ah0 = (nib >> 3) & 1;
+		bool ah1 = (nib >> 2) & 1;
+		bool ah2 = (nib >> 1) & 1;
+		bool ah3 =  nib       & 1;
+		simd8<T> _p0 = fmadd(simd8<T>::splat(psk[k+0]), _nt, _tFreq) * _emit[ag!=ah0];
+		simd8<T> _p1 = fmadd(simd8<T>::splat(psk[k+1]), _nt, _tFreq) * _emit[ag!=ah1];
+		simd8<T> _p2 = fmadd(simd8<T>::splat(psk[k+2]), _nt, _tFreq) * _emit[ag!=ah2];
+		simd8<T> _p3 = fmadd(simd8<T>::splat(psk[k+3]), _nt, _tFreq) * _emit[ag!=ah3];
 		_sum0 = _sum0 + _p0; _sum1 = _sum1 + _p1; _sum2 = _sum2 + _p2; _sum3 = _sum3 + _p3;
-		_p0.store(&prob[i+0*HAP_NUMBER]); _p1.store(&prob[i+1*HAP_NUMBER]);
-		_p2.store(&prob[i+2*HAP_NUMBER]); _p3.store(&prob[i+3*HAP_NUMBER]);
+		_p0.store(pptr+i+0*HAP_NUMBER); _p1.store(pptr+i+1*HAP_NUMBER);
+		_p2.store(pptr+i+2*HAP_NUMBER); _p3.store(pptr+i+3*HAP_NUMBER);
 	}
 	for( ; k != n_cond_haps ; ++k, i += HAP_NUMBER) {
 		bool ah = hget(hrow, k);
-		simd8<T> _p = fmadd(simd8<T>::splat(probSumK[k]), _nt, _tFreq) * _emit[ag!=ah];
+		simd8<T> _p = fmadd(simd8<T>::splat(psk[k]), _nt, _tFreq) * _emit[ag!=ah];
 		_sum0 = _sum0 + _p;
-		_p.store(&prob[i]);
+		_p.store(pptr+i);
 	}
 	simd8<T> _sum = (_sum0 + _sum1) + (_sum2 + _sum3);
 	_sum.store(&probSumH[0]);
@@ -264,17 +271,18 @@ template <typename T> inline
 void haplotype_segment<T>::INIT_AMB() {
 	unsigned char amb_code = G->Ambiguous[curr_abs_ambiguous];
 	for (int h = 0 ; h < HAP_NUMBER ; h ++) {
-		g0[h] = HAP_GET(amb_code,h)?M.ed/M.ee:1.0f;
-		g1[h] = HAP_GET(amb_code,h)?1.0f:M.ed/M.ee;
+		g0[h] = HAP_GET(amb_code,h)?mismatch:1.0f;
+		g1[h] = HAP_GET(amb_code,h)?1.0f:mismatch;
 	}
 	const unsigned char * __restrict hrow = Hvar.row_ptr(curr_rel_locus+curr_rel_locus_offset);
+	T * __restrict pptr = prob.data();		//B1(b): hoist prob base out of the k-loop
 	simd8<T> _emit[2] = { simd8<T>::loadu(&g0[0]), simd8<T>::loadu(&g1[0]) };
 	simd8<T> _sum = simd8<T>::splat(0.0f);
 	for(int k = 0, i = 0 ; k != n_cond_haps ; ++k, i += HAP_NUMBER) {
 		bool ah = hget(hrow, k);
 		simd8<T> _prob = _emit[ah];
 		_sum = _sum + _prob;
-		_prob.store(&prob[i]);
+		_prob.store(pptr + i);
 	}
 	_sum.store(&probSumH[0]);
 	probSumT = hsum8(probSumH);
@@ -284,8 +292,8 @@ template <typename T> inline
 void haplotype_segment<T>::RUN_AMB() {
 	unsigned char amb_code = G->Ambiguous[curr_abs_ambiguous];
 	for (int h = 0 ; h < HAP_NUMBER ; h ++) {
-		g0[h] = HAP_GET(amb_code,h)?M.ed/M.ee:1.0f;
-		g1[h] = HAP_GET(amb_code,h)?1.0f:M.ed/M.ee;
+		g0[h] = HAP_GET(amb_code,h)?mismatch:1.0f;
+		g1[h] = HAP_GET(amb_code,h)?1.0f:mismatch;
 	}
 	simd8<T> _sum0 = simd8<T>::splat(0.0f), _sum1 = simd8<T>::splat(0.0f);
 	simd8<T> _sum2 = simd8<T>::splat(0.0f), _sum3 = simd8<T>::splat(0.0f);
@@ -293,25 +301,27 @@ void haplotype_segment<T>::RUN_AMB() {
 	simd8<T> _nt = simd8<T>::splat(nt / probSumT);
 	simd8<T> _emit[2] = { simd8<T>::loadu(&g0[0]), simd8<T>::loadu(&g1[0]) };
 	const unsigned char * __restrict hrow = Hvar.row_ptr(curr_rel_locus+curr_rel_locus_offset);
+	T * __restrict pptr = prob.data();		//B1(b): hoist prob base out of the k-loop
 	unsigned int n4 = n_cond_haps & ~3u, k = 0; int i = 0;
 	for( ; k < n4 ; k += 4, i += 4*HAP_NUMBER) {
-		bool ah0 = hget(hrow, k+0);
-		bool ah1 = hget(hrow, k+1);
-		bool ah2 = hget(hrow, k+2);
-		bool ah3 = hget(hrow, k+3);
-		simd8<T> _p0 = fmadd(simd8<T>::load(&prob[i+0*HAP_NUMBER]), _nt, _tFreq) * _emit[ah0];
-		simd8<T> _p1 = fmadd(simd8<T>::load(&prob[i+1*HAP_NUMBER]), _nt, _tFreq) * _emit[ah1];
-		simd8<T> _p2 = fmadd(simd8<T>::load(&prob[i+2*HAP_NUMBER]), _nt, _tFreq) * _emit[ah2];
-		simd8<T> _p3 = fmadd(simd8<T>::load(&prob[i+3*HAP_NUMBER]), _nt, _tFreq) * _emit[ah3];
+		unsigned int nib = (hrow[k>>3] >> (4 - (k & 4))) & 0xFu;	//B1(c): 1 load + constant-shift extract of the 4 lanes' alleles
+		bool ah0 = (nib >> 3) & 1;
+		bool ah1 = (nib >> 2) & 1;
+		bool ah2 = (nib >> 1) & 1;
+		bool ah3 =  nib       & 1;
+		simd8<T> _p0 = fmadd(simd8<T>::load(pptr+i+0*HAP_NUMBER), _nt, _tFreq) * _emit[ah0];
+		simd8<T> _p1 = fmadd(simd8<T>::load(pptr+i+1*HAP_NUMBER), _nt, _tFreq) * _emit[ah1];
+		simd8<T> _p2 = fmadd(simd8<T>::load(pptr+i+2*HAP_NUMBER), _nt, _tFreq) * _emit[ah2];
+		simd8<T> _p3 = fmadd(simd8<T>::load(pptr+i+3*HAP_NUMBER), _nt, _tFreq) * _emit[ah3];
 		_sum0 = _sum0 + _p0; _sum1 = _sum1 + _p1; _sum2 = _sum2 + _p2; _sum3 = _sum3 + _p3;
-		_p0.store(&prob[i+0*HAP_NUMBER]); _p1.store(&prob[i+1*HAP_NUMBER]);
-		_p2.store(&prob[i+2*HAP_NUMBER]); _p3.store(&prob[i+3*HAP_NUMBER]);
+		_p0.store(pptr+i+0*HAP_NUMBER); _p1.store(pptr+i+1*HAP_NUMBER);
+		_p2.store(pptr+i+2*HAP_NUMBER); _p3.store(pptr+i+3*HAP_NUMBER);
 	}
 	for( ; k != n_cond_haps ; ++k, i += HAP_NUMBER) {
 		bool ah = hget(hrow, k);
-		simd8<T> _p = fmadd(simd8<T>::load(&prob[i]), _nt, _tFreq) * _emit[ah];
+		simd8<T> _p = fmadd(simd8<T>::load(pptr+i), _nt, _tFreq) * _emit[ah];
 		_sum0 = _sum0 + _p;
-		_p.store(&prob[i]);
+		_p.store(pptr+i);
 	}
 	simd8<T> _sum = (_sum0 + _sum1) + (_sum2 + _sum3);
 	_sum.store(&probSumH[0]);
@@ -322,8 +332,8 @@ template <typename T> inline
 void haplotype_segment<T>::COLLAPSE_AMB() {
 	unsigned char amb_code = G->Ambiguous[curr_abs_ambiguous];
 	for (int h = 0 ; h < HAP_NUMBER ; h ++) {
-		g0[h] = HAP_GET(amb_code,h)?M.ed/M.ee:1.0f;
-		g1[h] = HAP_GET(amb_code,h)?1.0f:M.ed/M.ee;
+		g0[h] = HAP_GET(amb_code,h)?mismatch:1.0f;
+		g1[h] = HAP_GET(amb_code,h)?1.0f:mismatch;
 	}
 	simd8<T> _sum0 = simd8<T>::splat(0.0f), _sum1 = simd8<T>::splat(0.0f);
 	simd8<T> _sum2 = simd8<T>::splat(0.0f), _sum3 = simd8<T>::splat(0.0f);
@@ -331,25 +341,28 @@ void haplotype_segment<T>::COLLAPSE_AMB() {
 	simd8<T> _nt = simd8<T>::splat(nt / probSumT);
 	simd8<T> _emit[2] = { simd8<T>::loadu(&g0[0]), simd8<T>::loadu(&g1[0]) };
 	const unsigned char * __restrict hrow = Hvar.row_ptr(curr_rel_locus+curr_rel_locus_offset);
+	T * __restrict pptr = prob.data();				//B1(b): hoist prob base out of the k-loop
+	const T * __restrict psk = probSumK.data();		//B1(b): hoist probSumK base (read)
 	unsigned int n4 = n_cond_haps & ~3u, k = 0; int i = 0;
 	for( ; k < n4 ; k += 4, i += 4*HAP_NUMBER) {
-		bool ah0 = hget(hrow, k+0);
-		bool ah1 = hget(hrow, k+1);
-		bool ah2 = hget(hrow, k+2);
-		bool ah3 = hget(hrow, k+3);
-		simd8<T> _p0 = fmadd(simd8<T>::splat(probSumK[k+0]), _nt, _tFreq) * _emit[ah0];
-		simd8<T> _p1 = fmadd(simd8<T>::splat(probSumK[k+1]), _nt, _tFreq) * _emit[ah1];
-		simd8<T> _p2 = fmadd(simd8<T>::splat(probSumK[k+2]), _nt, _tFreq) * _emit[ah2];
-		simd8<T> _p3 = fmadd(simd8<T>::splat(probSumK[k+3]), _nt, _tFreq) * _emit[ah3];
+		unsigned int nib = (hrow[k>>3] >> (4 - (k & 4))) & 0xFu;	//B1(c): 1 load + constant-shift extract of the 4 lanes' alleles
+		bool ah0 = (nib >> 3) & 1;
+		bool ah1 = (nib >> 2) & 1;
+		bool ah2 = (nib >> 1) & 1;
+		bool ah3 =  nib       & 1;
+		simd8<T> _p0 = fmadd(simd8<T>::splat(psk[k+0]), _nt, _tFreq) * _emit[ah0];
+		simd8<T> _p1 = fmadd(simd8<T>::splat(psk[k+1]), _nt, _tFreq) * _emit[ah1];
+		simd8<T> _p2 = fmadd(simd8<T>::splat(psk[k+2]), _nt, _tFreq) * _emit[ah2];
+		simd8<T> _p3 = fmadd(simd8<T>::splat(psk[k+3]), _nt, _tFreq) * _emit[ah3];
 		_sum0 = _sum0 + _p0; _sum1 = _sum1 + _p1; _sum2 = _sum2 + _p2; _sum3 = _sum3 + _p3;
-		_p0.store(&prob[i+0*HAP_NUMBER]); _p1.store(&prob[i+1*HAP_NUMBER]);
-		_p2.store(&prob[i+2*HAP_NUMBER]); _p3.store(&prob[i+3*HAP_NUMBER]);
+		_p0.store(pptr+i+0*HAP_NUMBER); _p1.store(pptr+i+1*HAP_NUMBER);
+		_p2.store(pptr+i+2*HAP_NUMBER); _p3.store(pptr+i+3*HAP_NUMBER);
 	}
 	for( ; k != n_cond_haps ; ++k, i += HAP_NUMBER) {
 		bool ah = hget(hrow, k);
-		simd8<T> _p = fmadd(simd8<T>::splat(probSumK[k]), _nt, _tFreq) * _emit[ah];
+		simd8<T> _p = fmadd(simd8<T>::splat(psk[k]), _nt, _tFreq) * _emit[ah];
 		_sum0 = _sum0 + _p;
-		_p.store(&prob[i]);
+		_p.store(pptr+i);
 	}
 	simd8<T> _sum = (_sum0 + _sum1) + (_sum2 + _sum3);
 	_sum.store(&probSumH[0]);
@@ -369,24 +382,25 @@ void haplotype_segment<T>::INIT_MIS() {
 
 template <typename T> inline
 void haplotype_segment<T>::RUN_MIS() {
+	T * __restrict pptr = prob.data();		//B1(b): hoist prob base out of the k-loop
 	simd8<T> _sum0 = simd8<T>::splat(0.0f), _sum1 = simd8<T>::splat(0.0f);
 	simd8<T> _sum2 = simd8<T>::splat(0.0f), _sum3 = simd8<T>::splat(0.0f);
 	simd8<T> _tFreq = simd8<T>::load(&probSumH[0]) * simd8<T>::splat(yt / (n_cond_haps * probSumT));
 	simd8<T> _nt = simd8<T>::splat(nt / probSumT);
 	unsigned int n4 = n_cond_haps & ~3u, k = 0; int i = 0;
 	for( ; k < n4 ; k += 4, i += 4*HAP_NUMBER) {
-		simd8<T> _p0 = fmadd(simd8<T>::load(&prob[i+0*HAP_NUMBER]), _nt, _tFreq);
-		simd8<T> _p1 = fmadd(simd8<T>::load(&prob[i+1*HAP_NUMBER]), _nt, _tFreq);
-		simd8<T> _p2 = fmadd(simd8<T>::load(&prob[i+2*HAP_NUMBER]), _nt, _tFreq);
-		simd8<T> _p3 = fmadd(simd8<T>::load(&prob[i+3*HAP_NUMBER]), _nt, _tFreq);
+		simd8<T> _p0 = fmadd(simd8<T>::load(pptr+i+0*HAP_NUMBER), _nt, _tFreq);
+		simd8<T> _p1 = fmadd(simd8<T>::load(pptr+i+1*HAP_NUMBER), _nt, _tFreq);
+		simd8<T> _p2 = fmadd(simd8<T>::load(pptr+i+2*HAP_NUMBER), _nt, _tFreq);
+		simd8<T> _p3 = fmadd(simd8<T>::load(pptr+i+3*HAP_NUMBER), _nt, _tFreq);
 		_sum0 = _sum0 + _p0; _sum1 = _sum1 + _p1; _sum2 = _sum2 + _p2; _sum3 = _sum3 + _p3;
-		_p0.store(&prob[i+0*HAP_NUMBER]); _p1.store(&prob[i+1*HAP_NUMBER]);
-		_p2.store(&prob[i+2*HAP_NUMBER]); _p3.store(&prob[i+3*HAP_NUMBER]);
+		_p0.store(pptr+i+0*HAP_NUMBER); _p1.store(pptr+i+1*HAP_NUMBER);
+		_p2.store(pptr+i+2*HAP_NUMBER); _p3.store(pptr+i+3*HAP_NUMBER);
 	}
 	for( ; k != n_cond_haps ; ++k, i += HAP_NUMBER) {
-		simd8<T> _p = fmadd(simd8<T>::load(&prob[i]), _nt, _tFreq);
+		simd8<T> _p = fmadd(simd8<T>::load(pptr+i), _nt, _tFreq);
 		_sum0 = _sum0 + _p;
-		_p.store(&prob[i]);
+		_p.store(pptr+i);
 	}
 	simd8<T> _sum = (_sum0 + _sum1) + (_sum2 + _sum3);
 	_sum.store(&probSumH[0]);
@@ -395,24 +409,26 @@ void haplotype_segment<T>::RUN_MIS() {
 
 template <typename T> inline
 void haplotype_segment<T>::COLLAPSE_MIS() {
+	T * __restrict pptr = prob.data();				//B1(b): hoist prob base out of the k-loop
+	const T * __restrict psk = probSumK.data();		//B1(b): hoist probSumK base (read)
 	simd8<T> _sum0 = simd8<T>::splat(0.0f), _sum1 = simd8<T>::splat(0.0f);
 	simd8<T> _sum2 = simd8<T>::splat(0.0f), _sum3 = simd8<T>::splat(0.0f);
 	simd8<T> _tFreq = simd8<T>::splat(yt / n_cond_haps);
 	simd8<T> _nt = simd8<T>::splat(nt / probSumT);
 	unsigned int n4 = n_cond_haps & ~3u, k = 0; int i = 0;
 	for( ; k < n4 ; k += 4, i += 4*HAP_NUMBER) {
-		simd8<T> _p0 = fmadd(simd8<T>::splat(probSumK[k+0]), _nt, _tFreq);
-		simd8<T> _p1 = fmadd(simd8<T>::splat(probSumK[k+1]), _nt, _tFreq);
-		simd8<T> _p2 = fmadd(simd8<T>::splat(probSumK[k+2]), _nt, _tFreq);
-		simd8<T> _p3 = fmadd(simd8<T>::splat(probSumK[k+3]), _nt, _tFreq);
+		simd8<T> _p0 = fmadd(simd8<T>::splat(psk[k+0]), _nt, _tFreq);
+		simd8<T> _p1 = fmadd(simd8<T>::splat(psk[k+1]), _nt, _tFreq);
+		simd8<T> _p2 = fmadd(simd8<T>::splat(psk[k+2]), _nt, _tFreq);
+		simd8<T> _p3 = fmadd(simd8<T>::splat(psk[k+3]), _nt, _tFreq);
 		_sum0 = _sum0 + _p0; _sum1 = _sum1 + _p1; _sum2 = _sum2 + _p2; _sum3 = _sum3 + _p3;
-		_p0.store(&prob[i+0*HAP_NUMBER]); _p1.store(&prob[i+1*HAP_NUMBER]);
-		_p2.store(&prob[i+2*HAP_NUMBER]); _p3.store(&prob[i+3*HAP_NUMBER]);
+		_p0.store(pptr+i+0*HAP_NUMBER); _p1.store(pptr+i+1*HAP_NUMBER);
+		_p2.store(pptr+i+2*HAP_NUMBER); _p3.store(pptr+i+3*HAP_NUMBER);
 	}
 	for( ; k != n_cond_haps ; ++k, i += HAP_NUMBER) {
-		simd8<T> _p = fmadd(simd8<T>::splat(probSumK[k]), _nt, _tFreq);
+		simd8<T> _p = fmadd(simd8<T>::splat(psk[k]), _nt, _tFreq);
 		_sum0 = _sum0 + _p;
-		_p.store(&prob[i]);
+		_p.store(pptr+i);
 	}
 	simd8<T> _sum = (_sum0 + _sum1) + (_sum2 + _sum3);
 	_sum.store(&probSumH[0]);
@@ -425,8 +441,10 @@ void haplotype_segment<T>::COLLAPSE_MIS() {
 
 template <typename T> inline
 void haplotype_segment<T>::SUMK() {
+	const T * __restrict pin = prob.data();		//B1(b): hoist bases so the probSumK store doesn't force a prob reload
+	T * __restrict pout = probSumK.data();
 	for(int k = 0, i = 0 ; k != n_cond_haps ; ++k, i += HAP_NUMBER) {
-		probSumK[k] = prob[i+0] + prob[i+1] + prob[i+2] + prob[i+3] + prob[i+4] + prob[i+5] + prob[i+6] + prob[i+7];
+		pout[k] = pin[i+0] + pin[i+1] + pin[i+2] + pin[i+3] + pin[i+4] + pin[i+5] + pin[i+6] + pin[i+7];
 	}
 }
 
@@ -441,12 +459,13 @@ bool haplotype_segment<T>::TRANS_HAP() {
 	yt = M.getForwardTransProb(AlphaLocus[curr_rel_segment_index - 1], prev_abs_locus);
 	nt = 1.0f - yt;
 	T fact1 = nt / AlphaSumSum[curr_rel_segment_index - 1];
+	const T * __restrict pptr = prob.data();		//B1(b): hoist prob base out of the k-loop
 	for (int h1 = 0 ; h1 < HAP_NUMBER ; h1++) {
 		T fact2 = (AlphaSum[curr_rel_segment_index-1][h1]/AlphaSumSum[curr_rel_segment_index-1]) * yt / n_cond_haps;
 		simd8<T> _sum = simd8<T>::splat(0.0f);
 		for (int k = 0 ; k < n_cond_haps ; k ++) {
 			simd8<T> _alpha = simd8<T>::splat(Alpha[curr_rel_segment_index-1][k*HAP_NUMBER + h1] * fact1 + fact2);
-			simd8<T> _beta = simd8<T>::load(&prob[k*HAP_NUMBER]);
+			simd8<T> _beta = simd8<T>::load(pptr + k*HAP_NUMBER);
 			_sum = _sum + _alpha * _beta;
 		}
 		_sum.store(&HProbs[h1*HAP_NUMBER]);
@@ -494,11 +513,12 @@ bool haplotype_segment<T>::TRANS_DIP_ADD() {
 template <typename T> inline
 void haplotype_segment<T>::IMPUTE(std::vector < float > & missing_probabilities) {
 	const unsigned char * __restrict hrow = Hvar.row_ptr(curr_rel_locus+curr_rel_locus_offset);
+	const T * __restrict pptr = prob.data();		//B1(b): hoist prob base out of the k-loop
 	simd8<T> _sumA[2] = { simd8<T>::splat(0.0f), simd8<T>::splat(0.0f) };
 	simd8<T> _alphaSum = simd8<T>::splat(1.0f) / simd8<T>::load(&AlphaSumMissing[curr_rel_missing][0]);
 	for(int k = 0, i = 0 ; k != n_cond_haps ; ++k, i += HAP_NUMBER) {
 		bool ah = hget(hrow, k);
-		simd8<T> _prob = simd8<T>::load(&prob[i]);
+		simd8<T> _prob = simd8<T>::load(pptr + i);
 		simd8<T> _alpha = simd8<T>::load(&AlphaMissing[curr_rel_missing][i]);
 		_sumA[ah] = _sumA[ah] + (_alpha * _alphaSum) * _prob;
 	}

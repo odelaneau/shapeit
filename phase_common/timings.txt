@@ -1,0 +1,155 @@
+##########################################
+######        0. ORIGINAL           ######
+##########################################
+
+Burn-in iteration [1/5]
+  * PBWT selection (4.91s)
+  * HMM computations [K=332.7+/-142.9 / W=4.39Mb / US=0 / UP=0] (230.12s)
+  * IBD2 tracks [#inds=202 / #tracks=265 / #merged = 955]
+  * HAP update (4.77s)
+  * H2V transpose (2.86s)
+
+Burn-in iteration [2/5]
+  * PBWT selection (4.93s)
+  * HMM computations [K=285.8+/-133.2 / W=4.39Mb / US=0 / UP=0] (193.32s)
+  * IBD2 tracks [#inds=220 / #tracks=287 / #merged = 19]
+  * HAP update (4.87s)
+  * H2V transpose (2.85s)
+
+Burn-in iteration [3/5]
+  * PBWT selection (4.81s)
+  * HMM computations [K=230.6+/-117.8 / W=4.39Mb / US=0 / UP=0] (156.91s)
+  * IBD2 tracks [#inds=227 / #tracks=298 / #merged = 5]
+  * HAP update (4.88s)
+  * H2V transpose (2.88s)
+
+##########################################
+######        3. CONSOLIDATION      ######
+##########################################
+
+Burn-in iteration [1/5]
+  * PBWT selection (4.66s)
+  * HMM computations [K=332.6+/-143.0 / W=4.39Mb / US=0 / UP=0] (170.23s)
+  * IBD2 tracks [#inds=195 / #tracks=262 / #merged = 982]
+  * HAP update (4.93s)
+  * H2V transpose (2.84s)
+
+Burn-in iteration [2/5]
+  * PBWT selection (4.61s)
+  * HMM computations [K=287.3+/-133.8 / W=4.39Mb / US=0 / UP=0] (148.00s)
+  * IBD2 tracks [#inds=210 / #tracks=280 / #merged = 14]
+  * HAP update (4.88s)
+  * H2V transpose (2.82s)
+
+Burn-in iteration [3/5]
+  * PBWT selection (4.55s)
+  * HMM computations [K=229.8+/-117.7 / W=4.39Mb / US=0 / UP=0] (118.71s)
+  * IBD2 tracks [#inds=225 / #tracks=296 / #merged = 9]
+  * HAP update (4.89s)
+  * H2V transpose (2.83s)
+
+##########################################
+######      4. ACCESS BITMATRIX    #######
+##########################################
+
+Burn-in iteration [1/5]
+  * PBWT selection (4.70s)
+  * HMM computations [K=332.4+/-143.2 / W=4.39Mb / US=0 / UP=0] (167.32s)
+  * IBD2 tracks [#inds=189 / #tracks=250 / #merged = 1002]
+  * HAP update (5.17s)
+  * H2V transpose (2.71s)
+
+Burn-in iteration [2/5]
+  * PBWT selection (4.69s)
+  * HMM computations [K=287.6+/-134.3 / W=4.39Mb / US=0 / UP=0] (140.16s)
+  * IBD2 tracks [#inds=210 / #tracks=273 / #merged = 22]
+  * HAP update (5.16s)
+  * H2V transpose (2.69s)
+
+Burn-in iteration [3/5]
+  * PBWT selection (4.66s)
+  * HMM computations [K=231.0+/-117.7 / W=4.39Mb / US=0 / UP=0] (112.64s)
+  * IBD2 tracks [#inds=224 / #tracks=290 / #merged = 9]
+  * HAP update (5.14s)
+  * H2V transpose (2.70s)
+
+##########################################
+######      5. ALPHA STORAGE       #######
+##########################################
+
+Burn-in iteration [1/5]
+  * PBWT selection (4.74s)
+  * HMM computations [K=332.5+/-142.8 / W=4.39Mb / US=0 / UP=0] (161.78s)
+  * IBD2 tracks [#inds=191 / #tracks=258 / #merged = 976]
+  * HAP update (4.96s)
+  * H2V transpose (2.81s)
+
+Burn-in iteration [2/5]
+  * PBWT selection (4.71s)
+  * HMM computations [K=287.5+/-133.9 / W=4.39Mb / US=0 / UP=0] (140.14s)
+  * IBD2 tracks [#inds=208 / #tracks=277 / #merged = 7]
+  * HAP update (4.96s)
+  * H2V transpose (2.80s)
+
+Burn-in iteration [3/5]
+  * PBWT selection (4.70s)
+  * HMM computations [K=231.5+/-118.1 / W=4.39Mb / US=0 / UP=0] (113.15s)
+  * IBD2 tracks [#inds=219 / #tracks=290 / #merged = 5]
+  * HAP update (4.96s)
+  * H2V transpose (2.81s)
+
+##########################################
+######      6. HOIST PROB          #######
+##########################################
+
+Burn-in iteration [1/5]
+  * PBWT selection (4.79s)
+  * HMM computations [K=332.6+/-143.2 / W=4.39Mb / US=0 / UP=0] (153.32s)
+  * IBD2 tracks [#inds=197 / #tracks=261 / #merged = 1010]
+  * HAP update (5.29s)
+  * H2V transpose (2.91s)
+
+Burn-in iteration [2/5]
+  * PBWT selection (4.73s)
+  * HMM computations [K=287.7+/-134.0 / W=4.39Mb / US=0 / UP=0] (130.98s)
+  * IBD2 tracks [#inds=212 / #tracks=278 / #merged = 14]
+  * HAP update (5.29s)
+  * H2V transpose (2.93s)
+
+Burn-in iteration [3/5]
+  * PBWT selection (4.78s)
+  * HMM computations [K=230.1+/-117.3 / W=4.39Mb / US=0 / UP=0] (105.30s)
+  * IBD2 tracks [#inds=219 / #tracks=290 / #merged = 7]
+  * HAP update (5.26s)
+  * H2V transpose (2.93s)
+
+##########################################
+######   7. SCALER BIT EXTRACT     #######
+##########################################
+
+Burn-in iteration [1/5]
+  * PBWT selection (4.96s)
+  * HMM computations [K=332.5+/-142.8 / W=4.39Mb / US=0 / UP=0] (128.96s)
+  * IBD2 tracks [#inds=194 / #tracks=260 / #merged = 987]
+  * HAP update (4.66s)
+  * H2V transpose (2.85s)
+
+Burn-in iteration [2/5]
+  * PBWT selection (4.89s)
+  * HMM computations [K=288.4+/-134.4 / W=4.39Mb / US=0 / UP=0] (110.20s)
+  * IBD2 tracks [#inds=209 / #tracks=281 / #merged = 13]
+  * HAP update (4.75s)
+  * H2V transpose (2.85s)
+
+Burn-in iteration [3/5]
+  * PBWT selection (4.85s)
+  * HMM computations [K=230.7+/-117.8 / W=4.39Mb / US=0 / UP=0] (88.89s)
+  * IBD2 tracks [#inds=219 / #tracks=293 / #merged = 7]
+  * HAP update (4.78s)
+  * H2V transpose (2.72s)
+
+
+
+
+
+

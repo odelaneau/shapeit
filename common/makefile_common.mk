@@ -7,8 +7,12 @@ dummy_build_folder_bin := $(shell mkdir -p bin)
 dummy_build_folder_obj := $(shell mkdir -p obj)
 
 #COMPILER & LINKER FLAGS
-CXXFLAG=-O3 -mavx2 -mfma
-LDFLAG=-O3
+# -march=x86-64-v3 == AVX2+FMA (same as before) plus BMI1/BMI2/F16C/LZCNT/MOVBE.
+# Same portability floor as -mavx2 -mfma (Haswell 2013 / Excavator-Zen1 2015-17), so no
+# machine that ran the old binary is lost, but GCC can now use BMI2 shifts/masks etc.
+# -flto: cross-TU optimisation. FP semantics unchanged (FMA contraction already on), bit-exact.
+CXXFLAG=-O3 -march=x86-64-v3 -flto
+LDFLAG=-O3 -march=x86-64-v3 -flto
 
 #COMMIT TRACING
 COMMIT_VERS=$(shell git rev-parse --short HEAD)
@@ -103,8 +107,8 @@ olivier: BOOST_LIB_PO=/usr/lib/x86_64-linux-gnu/libboost_program_options.a
 olivier: $(BFILE)
 
 rgc: HTSSRC=/mnt/efs_v2/agds_methods/users/olivier.delaneau/LIBS
-rgc: HTSLIB_INC=$(HTSSRC)/htslib-1.18
-rgc: HTSLIB_LIB=$(HTSSRC)/htslib-1.18/libhts.a
+rgc: HTSLIB_INC=$(HTSSRC)/htslib-1.20
+rgc: HTSLIB_LIB=$(HTSSRC)/htslib-1.20/libhts.a
 rgc: BOOST_INC=/usr/include
 rgc: BOOST_LIB_IO=/usr/lib/x86_64-linux-gnu/libboost_iostreams.a
 rgc: BOOST_LIB_PO=/usr/lib/x86_64-linux-gnu/libboost_program_options.a
@@ -130,13 +134,13 @@ debug: BOOST_LIB_IO=/usr/lib/x86_64-linux-gnu/libboost_iostreams.a
 debug: BOOST_LIB_PO=/usr/lib/x86_64-linux-gnu/libboost_program_options.a
 debug: $(BFILE)
 
-static_exe: CXXFLAG=-O2 -mavx2 -mfma -D__COMMIT_ID__=\"$(COMMIT_VERS)\" -D__COMMIT_DATE__=\"$(COMMIT_DATE)\"
-static_exe: HTSLIB_INC=$(HTSSRC)/htslib-1.18
-static_exe: HTSLIB_LIB=$(HTSSRC)/htslib-1.18/libhts.a
+static_exe: CXXFLAG=-O3 -march=x86-64-v3 -flto -D__COMMIT_ID__=\"$(COMMIT_VERS)\" -D__COMMIT_DATE__=\"$(COMMIT_DATE)\"
+static_exe: HTSLIB_INC=$(HTSSRC)/htslib-1.20
+static_exe: HTSLIB_LIB=$(HTSSRC)/htslib-1.20/libhts.a
 static_exe: BOOST_INC=/usr/include
 static_exe: BOOST_LIB_IO=/usr/lib/x86_64-linux-gnu/libboost_iostreams.a
 static_exe: BOOST_LIB_PO=/usr/lib/x86_64-linux-gnu/libboost_program_options.a
-static_exe: LDFLAG=-O2
+static_exe: LDFLAG=-O3 -march=x86-64-v3 -flto
 static_exe: $(EXEFILE)
 
 # static desktop Robin

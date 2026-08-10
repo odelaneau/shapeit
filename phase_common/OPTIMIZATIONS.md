@@ -19,8 +19,13 @@ The three hot paths are:
   against a thin `simd8<T>` wrapper (see the follow-up refactor below).
 - **B2(a) — DONE.** The six hot per-locus kernels (`RUN_HOM`, `COLLAPSE_HOM`,
   `RUN_AMB`, `COLLAPSE_AMB`, `RUN_MIS`, `COLLAPSE_MIS`) unroll the `k`-loop by 4
-  into independent accumulators. **B2(b)** (AVX-512 / 2-haps-per-`__m512`) is **not**
-  done.
+  into independent accumulators. **B2(b)** below.
+- **B2(b) — TRIED, REVERTED.** An AVX-512 float fast path (2 haplotypes per `__m512`,
+  gated `#ifdef __AVX512F__`, built via an `rgc_avx512` target) was implemented and
+  measured: **no measurable speedup**, against real cost (six `#ifdef` blocks bloating
+  the hot kernels, a second build target, and a `bin/phase_common` clobber trap between
+  the two targets). Removed. Likely the loop is bound by loads / scalar bit-reads /
+  port-5 shuffles rather than FMA throughput, so wider FMA doesn't help.
 - **B8 — DONE (bit-exact).** The homozygous mismatch `if (ag!=ah)` is now branchless
   via `_emit[2] = {splat(1.0f), splat(mismatch)}` indexed by `ag!=ah`.
 - **B1(a) — DONE (bit-exact).** Added `bitmatrix::row_ptr()`; each kernel hoists a
@@ -30,6 +35,8 @@ The three hot paths are:
   `Alpha[seg] = prob` deep copy with an O(1) `prob.swap(Alpha[seg])`; the
   `AlphaMissing` copy is reordered before the swap. (The `AlphaMissing` copy itself
   is untouched — that's C2.)
+- **B9 — DONE (bit-exact).** Cached `M.ed/M.ee` in a `mismatch` member set once in the
+  ctor; all 11 kernel uses now read the member instead of re-dividing.
 - **`simd8<T>` refactor — DONE.** After A1/B2/B8 the header had grown to ~780 lines
   of duplicated `if constexpr (float)/else` kernels. Introduced a header-local
   `simd8<T>` value type ("8 lanes of `T`": `__m256` for float, a `__m256d` pair for
@@ -140,14 +147,15 @@ apparent `AlphaSumMissing[1]`→`[4]` indexing typo in the old double `IMPUTE`.
   (see B2). Real but not the headline win. **Effort:** Low (locals/`__restrict`) to
   Medium (byte expansion). **Risk:** Low–Medium.
 
-### B2. Widen SIMD for the single-precision path (AVX-512, or process 2 haps/iter) — ✅ (a) DONE / (b) not done
-- **As implemented:** proposal (a) only — the six hot per-locus kernels unroll the
-  `k`-loop by 4 into independent accumulators `_sum0.._sum3`, combined as
-  `(s0+s1)+(s2+s3)`. Runs on the existing `-mavx2 -mfma` build. **Not bit-exact**
-  (reordered accumulation). Proposal (b) — AVX-512 2-haps-per-`__m512` — is **not**
-  implemented; with the `simd8<T>` structure the *double* path could adopt `__m512d`
-  as a near drop-in (wrapper-only), but the *float* 2-haps path needs a hap-pair
-  abstraction and edits to every hot kernel (see D2).
+### B2. Widen SIMD for the single-precision path (AVX-512, or process 2 haps/iter) — ✅ (a) DONE / (b) tried, reverted
+- **As implemented (a):** the six hot per-locus kernels unroll the `k`-loop by 4 into
+  independent accumulators `_sum0.._sum3`, combined as `(s0+s1)+(s2+s3)`. Runs on the
+  existing `-mavx2 -mfma` build. **Not bit-exact** (reordered accumulation).
+- **(b) tried, reverted:** an AVX-512 float path packing **2 haps per `__m512`** was
+  built (gated `#ifdef __AVX512F__`, `rgc_avx512` target) and measured — **no
+  measurable gain** on an Ice Lake 8375C, so it was removed to keep the kernels simple.
+  The loop is bound by loads / `hget` bit-reads / port-5 shuffles, not FMA throughput,
+  so a wider FMA buys nothing here. (Profile before revisiting.)
 - **Original problem/proposal below (for reference).**
 - **Where:** single-precision kernels use one `__m256` for the 8 `HAP_NUMBER`
   lanes; the `k`-loop does one conditioning hap per iteration.
@@ -264,7 +272,12 @@ apparent `AlphaSumMissing[1]`→`[4]` indexing typo in the old double `IMPUTE`.
 - **Impact:** Medium (removes a ~50%-mispredicting branch from the per-locus loop).
   **Effort:** Low. **Risk:** Low (bit-exact).
 
-### B9. Cache `M.ed/M.ee` as a member (bit-exact)
+### B9. Cache `M.ed/M.ee` as a member (bit-exact) — ✅ DONE
+- **As implemented:** added a `T mismatch;` member set once in the ctor
+  (`mismatch = M.ed/M.ee;`) and replaced all 11 `M.ed/M.ee` uses in the kernels
+  (emit tables, `INIT_HOM` ternary, `g0`/`g1` setup, and the AVX-512 blocks). Same
+  value, computed once → bit-exact.
+- **Original problem/proposal below (for reference).**
 - **Where:** every kernel recomputes `M.ed/M.ee`. **Verified:** `INIT_HOM` emits a
   `vdivsd` **inside** the mismatch path *every iteration*; `RUN_HOM`/`COLLAPSE_HOM`
   hoist it but still divide once per kernel call (millions of calls per run).
@@ -395,6 +408,10 @@ apparent `AlphaSumMissing[1]`→`[4]` indexing typo in the old double `IMPUTE`.
   alignment bump and a `-mavx512f -mavx512bw` build target. The float hot path gains
   nothing from a wider `simd8<float>` (8 floats already fill a `__m256`); its only
   AVX-512 win is 2-haps-per-`__m512`, which does not fit the one-hap `simd8` model.
+- **Status:** the **float** 2-haps-per-`__m512` path was implemented and then
+  **reverted** (see B2(b)) — no measurable gain on an Ice Lake 8375C, and it bloated
+  the kernels. The **double** `__m512d` `simd8` specialization remains a possible
+  future add, but given the float result it is unlikely to be worth it.
 
 ---
 
@@ -405,11 +422,11 @@ apparent `AlphaSumMissing[1]`→`[4]` indexing typo in the old double `IMPUTE`.
 | ✅ | B8 — branchless HOM (bit-exact) | Medium speed | Med | Low | Low |
 | ✅ | A1 — template-merge single/double HMM (+ `simd8<T>` unification) | Big consolidation | — | Med | Med |
 | ✅ | B2(a) — SIMD unroll to break the FMA dep chain | High speed | High | Med | Med |
-| 1 | B9 — cached `M.ed/M.ee` mismatch member (bit-exact) | Low-Med speed | Low-Med | Low | Low |
+| ✅ | B9 — cached `M.ed/M.ee` mismatch member (bit-exact) | Low-Med speed | Low-Med | Low | Low |
 | ✅ | B1(a) — hoist `__restrict` row ptr out of the k-loop (bit-exact) | Low-Med speed | Low-Med | Low-Med | Low-Med |
 | ✅ | B4 — Alpha stored via O(1) swap, not deep copy (bit-exact) | High memory + speed | Med | Med | Med |
 | 3 | C1 — Alpha compact type / pooled per-worker buffers | High memory | — | Med-High | Med |
-| 4 | B2(b)/D2 — AVX-512 (`__m512d` double drop-in; float hap-pair) | Med-High speed | Med-High | Low (double) / Med (float) | Med |
+| — | B2(b)/D2 — AVX-512 float (2 haps/`__m512`): tried, no gain, reverted | — | — | Med | Med |
 | 5 | B11 — restructure `TRANS_HAP` (load prob once) | Medium speed | Med | Med | Med |
 | 6 | D1 — LTO + `-funroll-loops`, `-O3` static | Free-ish speed | Low-Med | Low | Low |
 | 7 | C2 — reduce AlphaMissing storage | Memory (high-miss data) | — | Med | Med |

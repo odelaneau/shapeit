@@ -40,6 +40,7 @@ haplotype_segment<T>::haplotype_segment(genotype * _G, bitmatrix & H, vector < u
 	n_missing = missing_last - missing_first + 1;
 
 	probSumT = 0.0f;
+	mismatch = M.ed/M.ee;
 	prob = aligned_vector32 < T > (HAP_NUMBER * n_cond_haps, 0.0f);
 	probSumH = aligned_vector32 < T > (HAP_NUMBER, 0.0f);
 	probSumK = aligned_vector32 < T > (n_cond_haps, 0.0f);
