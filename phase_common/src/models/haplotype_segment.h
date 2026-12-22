@@ -197,17 +197,16 @@ bool haplotype_segment<T>::RUN_HOM(char rare_allele) {
 		simd8<T> _tFreq = simd8<T>::load(&probSumH[0]) * simd8<T>::splat(yt / (n_cond_haps * probSumT));
 		simd8<T> _nt = simd8<T>::splat(nt / probSumT);
 		simd8<T> _emit[2] = { simd8<T>::splat(1.0f), simd8<T>::splat(mismatch) };
+		const unsigned int agx = ag ? 0xFu : 0u;
 		unsigned int n4 = n_cond_haps & ~3u, k = 0; int i = 0;
 		for( ; k < n4 ; k += 4, i += 4*HAP_NUMBER) {
-			unsigned int nib = (hrow[k>>3] >> (4 - (k & 4))) & 0xFu;	//B1(c): 1 load + constant-shift extract of the 4 lanes' alleles
-			bool ah0 = (nib >> 3) & 1;
-			bool ah1 = (nib >> 2) & 1;
-			bool ah2 = (nib >> 1) & 1;
-			bool ah3 =  nib       & 1;
-			simd8<T> _p0 = fmadd(simd8<T>::load(pptr+i+0*HAP_NUMBER), _nt, _tFreq) * _emit[ag!=ah0];
-			simd8<T> _p1 = fmadd(simd8<T>::load(pptr+i+1*HAP_NUMBER), _nt, _tFreq) * _emit[ag!=ah1];
-			simd8<T> _p2 = fmadd(simd8<T>::load(pptr+i+2*HAP_NUMBER), _nt, _tFreq) * _emit[ag!=ah2];
-			simd8<T> _p3 = fmadd(simd8<T>::load(pptr+i+3*HAP_NUMBER), _nt, _tFreq) * _emit[ag!=ah3];
+			//B1(c): 1 load + constant-shift extract of the 4 lanes' alleles; xor with the target
+			//allele gives the 4 mismatch flags directly (saves 4 compares per 4 states).
+			unsigned int mm = ((hrow[k>>3] >> (4 - (k & 4))) & 0xFu) ^ agx;
+			simd8<T> _p0 = fmadd(simd8<T>::load(pptr+i+0*HAP_NUMBER), _nt, _tFreq) * _emit[(mm >> 3) & 1];
+			simd8<T> _p1 = fmadd(simd8<T>::load(pptr+i+1*HAP_NUMBER), _nt, _tFreq) * _emit[(mm >> 2) & 1];
+			simd8<T> _p2 = fmadd(simd8<T>::load(pptr+i+2*HAP_NUMBER), _nt, _tFreq) * _emit[(mm >> 1) & 1];
+			simd8<T> _p3 = fmadd(simd8<T>::load(pptr+i+3*HAP_NUMBER), _nt, _tFreq) * _emit[ mm       & 1];
 			_sum0 = _sum0 + _p0; _sum1 = _sum1 + _p1; _sum2 = _sum2 + _p2; _sum3 = _sum3 + _p3;
 			_p0.store(pptr+i+0*HAP_NUMBER); _p1.store(pptr+i+1*HAP_NUMBER);
 			_p2.store(pptr+i+2*HAP_NUMBER); _p3.store(pptr+i+3*HAP_NUMBER);
@@ -237,17 +236,14 @@ void haplotype_segment<T>::COLLAPSE_HOM() {
 	simd8<T> _tFreq = simd8<T>::splat(yt / n_cond_haps);						//Check divide by probSumT here!
 	simd8<T> _nt = simd8<T>::splat(nt / probSumT);
 	simd8<T> _emit[2] = { simd8<T>::splat(1.0f), simd8<T>::splat(mismatch) };
+	const unsigned int agx = ag ? 0xFu : 0u;
 	unsigned int n4 = n_cond_haps & ~3u, k = 0; int i = 0;
 	for( ; k < n4 ; k += 4, i += 4*HAP_NUMBER) {
-		unsigned int nib = (hrow[k>>3] >> (4 - (k & 4))) & 0xFu;	//B1(c): 1 load + constant-shift extract of the 4 lanes' alleles
-		bool ah0 = (nib >> 3) & 1;
-		bool ah1 = (nib >> 2) & 1;
-		bool ah2 = (nib >> 1) & 1;
-		bool ah3 =  nib       & 1;
-		simd8<T> _p0 = fmadd(simd8<T>::splat(psk[k+0]), _nt, _tFreq) * _emit[ag!=ah0];
-		simd8<T> _p1 = fmadd(simd8<T>::splat(psk[k+1]), _nt, _tFreq) * _emit[ag!=ah1];
-		simd8<T> _p2 = fmadd(simd8<T>::splat(psk[k+2]), _nt, _tFreq) * _emit[ag!=ah2];
-		simd8<T> _p3 = fmadd(simd8<T>::splat(psk[k+3]), _nt, _tFreq) * _emit[ag!=ah3];
+		unsigned int mm = ((hrow[k>>3] >> (4 - (k & 4))) & 0xFu) ^ agx;	//B1(c) + xor with target -> 4 mismatch flags
+		simd8<T> _p0 = fmadd(simd8<T>::splat(psk[k+0]), _nt, _tFreq) * _emit[(mm >> 3) & 1];
+		simd8<T> _p1 = fmadd(simd8<T>::splat(psk[k+1]), _nt, _tFreq) * _emit[(mm >> 2) & 1];
+		simd8<T> _p2 = fmadd(simd8<T>::splat(psk[k+2]), _nt, _tFreq) * _emit[(mm >> 1) & 1];
+		simd8<T> _p3 = fmadd(simd8<T>::splat(psk[k+3]), _nt, _tFreq) * _emit[ mm       & 1];
 		_sum0 = _sum0 + _p0; _sum1 = _sum1 + _p1; _sum2 = _sum2 + _p2; _sum3 = _sum3 + _p3;
 		_p0.store(pptr+i+0*HAP_NUMBER); _p1.store(pptr+i+1*HAP_NUMBER);
 		_p2.store(pptr+i+2*HAP_NUMBER); _p3.store(pptr+i+3*HAP_NUMBER);
@@ -443,7 +439,25 @@ template <typename T> inline
 void haplotype_segment<T>::SUMK() {
 	const T * __restrict pin = prob.data();		//B1(b): hoist bases so the probSumK store doesn't force a prob reload
 	T * __restrict pout = probSumK.data();
-	for(int k = 0, i = 0 ; k != n_cond_haps ; ++k, i += HAP_NUMBER) {
+	int k = 0;
+	if constexpr (std::is_same<T, float>::value) {
+		//8 states at a time: transpose the 8x8 block in registers so that lane j of row h
+		//holds prob[k+j][h], then add the rows in the scalar order h=0..7 (bit-exact, ~3x).
+		for( ; k + 8 <= (int)n_cond_haps ; k += 8) {
+			const float * p = pin + k*HAP_NUMBER;
+			__m256 r0 = _mm256_load_ps(p+ 0), r1 = _mm256_load_ps(p+ 8), r2 = _mm256_load_ps(p+16), r3 = _mm256_load_ps(p+24);
+			__m256 r4 = _mm256_load_ps(p+32), r5 = _mm256_load_ps(p+40), r6 = _mm256_load_ps(p+48), r7 = _mm256_load_ps(p+56);
+			__m256 t0 = _mm256_unpacklo_ps(r0, r1), t1 = _mm256_unpackhi_ps(r0, r1), t2 = _mm256_unpacklo_ps(r2, r3), t3 = _mm256_unpackhi_ps(r2, r3);
+			__m256 t4 = _mm256_unpacklo_ps(r4, r5), t5 = _mm256_unpackhi_ps(r4, r5), t6 = _mm256_unpacklo_ps(r6, r7), t7 = _mm256_unpackhi_ps(r6, r7);
+			__m256 u0 = _mm256_shuffle_ps(t0, t2, 0x44), u1 = _mm256_shuffle_ps(t0, t2, 0xEE), u2 = _mm256_shuffle_ps(t1, t3, 0x44), u3 = _mm256_shuffle_ps(t1, t3, 0xEE);
+			__m256 u4 = _mm256_shuffle_ps(t4, t6, 0x44), u5 = _mm256_shuffle_ps(t4, t6, 0xEE), u6 = _mm256_shuffle_ps(t5, t7, 0x44), u7 = _mm256_shuffle_ps(t5, t7, 0xEE);
+			__m256 c0 = _mm256_permute2f128_ps(u0, u4, 0x20), c1 = _mm256_permute2f128_ps(u1, u5, 0x20), c2 = _mm256_permute2f128_ps(u2, u6, 0x20), c3 = _mm256_permute2f128_ps(u3, u7, 0x20);
+			__m256 c4 = _mm256_permute2f128_ps(u0, u4, 0x31), c5 = _mm256_permute2f128_ps(u1, u5, 0x31), c6 = _mm256_permute2f128_ps(u2, u6, 0x31), c7 = _mm256_permute2f128_ps(u3, u7, 0x31);
+			__m256 sum = _mm256_add_ps(_mm256_add_ps(_mm256_add_ps(_mm256_add_ps(_mm256_add_ps(_mm256_add_ps(_mm256_add_ps(c0, c1), c2), c3), c4), c5), c6), c7);
+			_mm256_storeu_ps(pout + k, sum);
+		}
+	}
+	for(int i = k*HAP_NUMBER ; k != (int)n_cond_haps ; ++k, i += HAP_NUMBER) {
 		pout[k] = pin[i+0] + pin[i+1] + pin[i+2] + pin[i+3] + pin[i+4] + pin[i+5] + pin[i+6] + pin[i+7];
 	}
 }
@@ -460,15 +474,23 @@ bool haplotype_segment<T>::TRANS_HAP() {
 	nt = 1.0f - yt;
 	T fact1 = nt / AlphaSumSum[curr_rel_segment_index - 1];
 	const T * __restrict pptr = prob.data();		//B1(b): hoist prob base out of the k-loop
-	for (int h1 = 0 ; h1 < HAP_NUMBER ; h1++) {
-		T fact2 = (AlphaSum[curr_rel_segment_index-1][h1]/AlphaSumSum[curr_rel_segment_index-1]) * yt / n_cond_haps;
-		simd8<T> _sum = simd8<T>::splat(0.0f);
-		for (int k = 0 ; k < n_cond_haps ; k ++) {
-			simd8<T> _alpha = simd8<T>::splat(Alpha[curr_rel_segment_index-1][k*HAP_NUMBER + h1] * fact1 + fact2);
-			simd8<T> _beta = simd8<T>::load(pptr + k*HAP_NUMBER);
-			_sum = _sum + _alpha * _beta;
+	const T * __restrict aptr = Alpha[curr_rel_segment_index-1].data();
+	//k outer / h1 inner: 8 independent accumulators instead of one serial add chain per h1
+	//(latency-bound before). Each accumulator still sums over k in the same order (bit-exact).
+	T fact2[HAP_NUMBER];
+	for (int h1 = 0 ; h1 < HAP_NUMBER ; h1++) fact2[h1] = (AlphaSum[curr_rel_segment_index-1][h1]/AlphaSumSum[curr_rel_segment_index-1]) * yt / n_cond_haps;
+	simd8<T> _sum[HAP_NUMBER];
+	for (int h1 = 0 ; h1 < HAP_NUMBER ; h1++) _sum[h1] = simd8<T>::splat(0.0f);
+	for (int k = 0 ; k < n_cond_haps ; k ++) {
+		simd8<T> _beta = simd8<T>::load(pptr + k*HAP_NUMBER);
+		const T * a = aptr + k*HAP_NUMBER;
+		for (int h1 = 0 ; h1 < HAP_NUMBER ; h1++) {
+			simd8<T> _alpha = simd8<T>::splat(a[h1] * fact1 + fact2[h1]);
+			_sum[h1] = _sum[h1] + _alpha * _beta;
 		}
-		_sum.store(&HProbs[h1*HAP_NUMBER]);
+	}
+	for (int h1 = 0 ; h1 < HAP_NUMBER ; h1++) {
+		_sum[h1].store(&HProbs[h1*HAP_NUMBER]);
 		sumHProbs += HProbs[h1*HAP_NUMBER+0]+HProbs[h1*HAP_NUMBER+1]+HProbs[h1*HAP_NUMBER+2]+HProbs[h1*HAP_NUMBER+3]+HProbs[h1*HAP_NUMBER+4]+HProbs[h1*HAP_NUMBER+5]+HProbs[h1*HAP_NUMBER+6]+HProbs[h1*HAP_NUMBER+7];
 	}
 	return (std::isnan(sumHProbs) || std::isinf(sumHProbs) || sumHProbs < std::numeric_limits<T>::min());
@@ -478,15 +500,15 @@ template <typename T> inline
 bool haplotype_segment<T>::TRANS_DIP_MULT() {
 	sumDProbs= 0.0f;
 	double scaling = 1.0 / sumHProbs;
-	for (int pd = 0, t = 0 ; pd < 64 ; ++pd) {
-		if (DIP_GET(G->Diplotypes[curr_segment_index-1], pd)) {
-			for (int nd = 0 ; nd < 64 ; ++nd) {
-				if (DIP_GET(G->Diplotypes[curr_segment_index], nd)) {
-					DProbs[t] = (((double)HProbs[DIP_HAP0(pd)*HAP_NUMBER+DIP_HAP0(nd)]) * scaling) * ((double)(HProbs[DIP_HAP1(pd)*HAP_NUMBER+DIP_HAP1(nd)]) * scaling);
-					sumDProbs += DProbs[t];
-					t++;
-				}
-			}
+	int t = 0;
+	//Visit only the set diplotype bits, in increasing order as before
+	for (unsigned long mp = G->Diplotypes[curr_segment_index-1] ; mp ; mp &= mp - 1) {
+		const int pd = __builtin_ctzl(mp);
+		for (unsigned long mn = G->Diplotypes[curr_segment_index] ; mn ; mn &= mn - 1) {
+			const int nd = __builtin_ctzl(mn);
+			DProbs[t] = (((double)HProbs[DIP_HAP0(pd)*HAP_NUMBER+DIP_HAP0(nd)]) * scaling) * ((double)(HProbs[DIP_HAP1(pd)*HAP_NUMBER+DIP_HAP1(nd)]) * scaling);
+			sumDProbs += DProbs[t];
+			t++;
 		}
 	}
 	return (std::isnan(sumDProbs) || std::isinf(sumDProbs) || sumDProbs < std::numeric_limits<double>::min());
@@ -496,15 +518,15 @@ template <typename T> inline
 bool haplotype_segment<T>::TRANS_DIP_ADD() {
 	sumDProbs = 0.0f;
 	double scaling = 1.0 / sumHProbs;
-	for (int pd = 0, t = 0 ; pd < 64 ; ++pd) {
-		if (DIP_GET(G->Diplotypes[curr_segment_index-1], pd)) {
-			for (int nd = 0 ; nd < 64 ; ++nd) {
-				if (DIP_GET(G->Diplotypes[curr_segment_index], nd)) {
-					DProbs[t] = DProbs[t] = (((double)HProbs[DIP_HAP0(pd)*HAP_NUMBER+DIP_HAP0(nd)]) * scaling) + ((double)(HProbs[DIP_HAP1(pd)*HAP_NUMBER+DIP_HAP1(nd)]) * scaling);
-					sumDProbs += DProbs[t];
-					t++;
-				}
-			}
+	int t = 0;
+	//Visit only the set diplotype bits, in increasing order as before
+	for (unsigned long mp = G->Diplotypes[curr_segment_index-1] ; mp ; mp &= mp - 1) {
+		const int pd = __builtin_ctzl(mp);
+		for (unsigned long mn = G->Diplotypes[curr_segment_index] ; mn ; mn &= mn - 1) {
+			const int nd = __builtin_ctzl(mn);
+			DProbs[t] = (((double)HProbs[DIP_HAP0(pd)*HAP_NUMBER+DIP_HAP0(nd)]) * scaling) + ((double)(HProbs[DIP_HAP1(pd)*HAP_NUMBER+DIP_HAP1(nd)]) * scaling);
+			sumDProbs += DProbs[t];
+			t++;
 		}
 	}
 	return (std::isnan(sumDProbs) || std::isinf(sumDProbs) || sumDProbs < std::numeric_limits<double>::min());
