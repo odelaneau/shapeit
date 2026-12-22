@@ -1,0 +1,14 @@
+# Site-specific settings (UNTRACKED - listed in benchmark/.gitignore). Never commit.
+# Sourced by config.sh.
+
+# All benchmark data/outputs live OUTSIDE the git repo.
+BENCH_DATA_DIR="..."
+
+PLINK2="..."
+
+GENO_DIR="..."
+GENO_PREFIX_NAME="..."
+
+DX_PROJECT="..."
+DX_FAM_PATH="..."
+DX_CROSSWALK_ID="..."

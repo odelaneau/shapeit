@@ -1,23 +1,29 @@
 # SHAPEIT5 phasing benchmark — UK Biobank Freeze 470 (chr20)
 
-Local, trio-based accuracy benchmark for `phase_common` + `phase_rare` on the
-UKB exome+array data. The cohort is phased with trio **parents held out**, and
-each trio kid's phased haplotypes are validated against the phase derived from
-its parents (Mendelian truth) with the `switch` tool. Accuracy is reported as
-**switch error rate (SER)**, overall and stratified by minor-allele count.
+Local, trio-based **A/B benchmark** of `phase_common` / `phase_rare` (current,
+optimized) against `phase_common.orig` / `phase_rare.orig` (baseline). Each tool
+is run with both binaries on identical inputs; efficiency is measured with
+`/usr/bin/time -v` (wall clock + peak RSS) and accuracy with trio switch error.
+The cohort is phased with trio **parents held out**, and each trio kid's phased
+haplotypes are validated against the phase derived from its parents (Mendelian
+truth) with the `switch` tool. Accuracy is reported as **switch error rate
+(SER)** so we can confirm the optimizations do not change accuracy.
 
 ## Layout
 
 | File | What it does |
 |------|--------------|
-| `config.sh` | All paths and parameters (chr, threads, MAF cutoff, `N_SAMPLES`, data locations). Sourced by every step. |
+| `config.sh` | All paths and parameters (chr, threads, MAF cutoff, `N_SAMPLES`, data locations), the `.orig` binary paths, and shared helpers (`run_switch`, `report_time`, `report_ser`, `ensure_index`). Sourced by every step. |
 | `step0_fetch_and_pedigree.sh` | Fetch the `.fam` + ID crosswalk from DNAnexus, translate pedigree IDs to genotype IDs, emit `pedigree.chr20.txt` and trio member lists. |
 | `step1_prepare_data.sh` | With **plink2 on the per-chr PGEN** fileset: **remove mask-based `GI-ROLLUP` pseudo-variants**, split into estimation input (minus parents) and validation (trio kids+parents), all in PGEN; **export to BCF only at the end**, then build a sites BCF (AC/AN). |
-| `step2_phase_common.sh` | `phase_common` on common variants → haplotype scaffold. |
-| `step3_phase_rare.sh` | `phase_rare` per coordinate chunk onto the scaffold, then `bcftools concat`. |
-| `step4_switch_error.sh` | `switch` → SER report; prints overall SER and SER-by-frequency. |
-| `run_all.sh` | Runs step0 → step4. |
-| `tmp/` | All intermediate + output data (git-ignored, **safe to delete**). |
+| `step2_phase_common.sh` | Build the common-variant scaffold with **`phase_common` and `phase_common.orig`**, each under `/usr/bin/time -v`; then compute trio SER for each. Prints a speed / RSS / SER comparison. |
+| `step3_phase_rare.sh` | Phase rare variants onto the (current) scaffold with **`phase_rare` and `phase_rare.orig`**, each under `/usr/bin/time -v`; then compute trio SER for each. Prints a speed / RSS / SER comparison. |
+| `run_all.sh` | Runs step0 → step3. |
+| `config.local.sh` | Site-specific paths/IDs and `BENCH_DATA_DIR` (**untracked**; copy from `config.local.sh.example`). |
+| `$BENCH_DATA_DIR` | All intermediate + output data, kept **outside the repo** (safe to delete). |
+
+The `switch` accuracy step is folded into step2 and step3 (there is no separate
+step4): each step reports both efficiency and accuracy for the two binaries.
 
 ## Usage
 
@@ -29,8 +35,17 @@ bash step0_fetch_and_pedigree.sh
 ...
 ```
 
-Every step is **resumable**: outputs that already exist (indexed BCFs) are
-skipped, so an interrupted run continues where it stopped.
+Every step is **resumable**: outputs that already exist are skipped, so an
+interrupted run continues where it stopped. To force fresh timings, delete the
+relevant `$BENCH_DATA_DIR/chr20.scaffold*.bcf` / `$BENCH_DATA_DIR/chr20.phased*.bcf` (or the whole
+`$BENCH_DATA_DIR`) before re-running.
+
+### Indexing
+
+`phase_common` (current) and `phase_rare` self-index their BCF output (`.csi`),
+so the pipeline does **not** call `bcftools index` on shapeit output. The
+prebuilt `.orig` binaries may not index; `ensure_index` in `config.sh` backfills
+a `.csi` only when missing, outside the timed phasing run.
 
 ### Dataset size
 
@@ -45,14 +60,14 @@ All 957 trios (2,805 members) are always retained so the trio validation works;
 the remaining slots are filled with other cohort samples. Full-cohort chr20
 phasing (`N_SAMPLES=0`) is multi-hour and memory-heavy, so keeping a smaller
 dataset (e.g. 50K) is the default. After changing `N_SAMPLES`, delete the
-step1/2/3 outputs in `tmp/` (or the whole `tmp/`) so they regenerate.
+step1/2/3 outputs in `$BENCH_DATA_DIR` (or the whole data dir) so they regenerate.
 
 ## Requirements
 
 - Built binaries: `phase_common`, `phase_rare`, `ligate`, `switch` (already in the repo).
 - `plink2` (path set in `config.sh`) for step1 data management; `bcftools` on `PATH`.
 - `dx` authenticated (for step0 fetches).
-- Disk: use the EFS mount (`tmp/` lives there) — local `/` is too small.
+- Disk: use the EFS mount (`$BENCH_DATA_DIR` lives there) — local `/` is too small.
 
 ## Notes / risks
 
