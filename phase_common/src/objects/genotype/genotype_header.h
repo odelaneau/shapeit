@@ -104,7 +104,7 @@ public:
 	void mapMerges(std::vector < double > &, double , std::vector < bool > &);
 	void performMerges(std::vector < double > &, std::vector < bool > &);
 	void store(std::vector < double > &, std::vector < float > &);
-	void solve();
+	void solve(bool conditional = false);
 	void scaffoldTrio(genotype *, genotype *, std::vector < unsigned int > &);
 	void scaffoldDuoFather(genotype *, std::vector < unsigned int > &);
 	void scaffoldDuoMother(genotype *, std::vector < unsigned int > &);

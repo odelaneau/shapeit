@@ -84,20 +84,34 @@ void genotype::sampleBackward(vector < double > & CurrentTransProbabilities, vec
 	make(DipSampled, CurrentMissingProbabilities);
 }
 
-void genotype::solve() {
+//Viterbi decoding of the transition probabilities averaged over the main iterations.
+//ProbStored holds JOINT pairwise posteriors P(d_{s-1}, d_s) (normalised per segment pair).
+// - conditional = false : maximise prod_s P(d_{s-1}, d_s)          [original behaviour]
+// - conditional = true  : maximise P(d_0) prod_s P(d_s | d_{s-1}), with the conditionals
+//                         obtained by row-normalising the joint over d_s. This is the MAP of
+//                         the chain implied by the pairwise posteriors; the joint version
+//                         carries an extra prod_s P(d_s) term favouring confident diplotypes.
+void genotype::solve(bool conditional) {
 	unsigned int curr_dipcount = 0, prev_dipcount = 1;
 	vector < vector < double > > maxProbs = vector < vector < double > > (n_segments, vector < double > ());
 	vector < vector < int > > maxIndexes = vector < vector < int > > (n_segments, vector < int > ());
+	vector < double > transProbs = vector < double > (64 * 64, 0.0);
+	vector < double > rowSums = vector < double > (64, 0.0);
 
 	for (int s = 0, toffset = 0, trel = 0 ; s < n_segments ; s ++) {
 		curr_dipcount = countDiplotypes(Diplotypes[s]);
 		maxProbs[s] = vector < double > (curr_dipcount, 0.0);
 		maxIndexes[s] = vector < int > (curr_dipcount, 0);
+		for (int t = 0 ; t < prev_dipcount * curr_dipcount ; t++) transProbs[t] = ProbMask[t+toffset]?ProbStored[trel++]:1e-6;
+		if (conditional) {
+			std::fill(rowSums.begin(), rowSums.begin() + prev_dipcount, 0.0);
+			for (int t = 0 ; t < prev_dipcount * curr_dipcount ; t++) rowSums[t/curr_dipcount] += transProbs[t];
+			for (int t = 0 ; t < prev_dipcount * curr_dipcount ; t++) transProbs[t] /= rowSums[t/curr_dipcount];
+		}
 		for (int t = 0 ; t < prev_dipcount * curr_dipcount ; t++) {
 			int prev_dip = t/curr_dipcount;
 			int next_dip = t%curr_dipcount;
-			//double currProb = (s?maxProbs[s-1][prev_dip]:1.0) * StoredProbs[t+toffset];
-			double currProb = (s?maxProbs[s-1][prev_dip]:1.0) * (ProbMask[t+toffset]?ProbStored[trel++]:1e-6);
+			double currProb = (s?maxProbs[s-1][prev_dip]:1.0) * transProbs[t];
 			if (currProb > maxProbs[s][next_dip]) {
 				maxProbs[s][next_dip] = currProb;
 				maxIndexes[s][next_dip] = prev_dip;

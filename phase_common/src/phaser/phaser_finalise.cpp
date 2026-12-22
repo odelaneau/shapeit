@@ -32,7 +32,7 @@ void phaser::write_files_and_finalise() {
 	if (options["thread"].as < int > () > 1) pthread_mutex_destroy(&mutex_workers);
 
 	//
-	G.solve();
+	G.solve(options["mcmc-solve"].as < std::string > () == "conditional");
 	H.updateHaplotypes(G);
 	H.transposeHaplotypes_H2V(false);
 

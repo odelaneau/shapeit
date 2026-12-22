@@ -48,7 +48,8 @@ void phaser::declare_options() {
 	opt_mcmc.add_options()
 			("mcmc-iterations", bpo::value<string>()->default_value("5b,1p,1b,1p,1b,1p,5m"), "Iteration scheme of the MCMC")
 			("mcmc-prune", bpo::value < double >()->default_value(0.999), "Pruning threshold for genotype graphs")
-			("mcmc-noinit", "Disable phasing initialization by PBWT sweep");
+			("mcmc-noinit", "Disable phasing initialization by PBWT sweep")
+			("mcmc-solve", bpo::value < string >()->default_value("joint"), "Final decoding of averaged transition probabilities, one of [joint | conditional]");
 
 	bpo::options_description opt_pbwt ("PBWT parameters");
 	opt_pbwt.add_options()
@@ -129,6 +130,10 @@ void phaser::check_options() {
 	if (oformat != "graph" && oformat != "vcf" && oformat != "bh")
 		vrb.error("Output format[" + oformat + "] unsupported, use [graph, vcf or bh] instead");
 
+	string smode = options["mcmc-solve"].as < string > ();
+	if (smode != "joint" && smode != "conditional")
+		vrb.error("Solving mode [" + smode + "] unsupported, use [joint or conditional] instead");
+
 	parse_iteration_scheme(options["mcmc-iterations"].as < string > ());
 }
 
@@ -149,7 +154,7 @@ void phaser::verbose_options() {
 	vrb.title("Parameters:");
 	vrb.bullet("Seed    : " + stb.str(options["seed"].as < int > ()));
 	vrb.bullet("Threads : " + stb.str(options["thread"].as < int > ()) + " threads");
-	vrb.bullet("MCMC    : " + get_iteration_scheme());
+	vrb.bullet("MCMC    : " + get_iteration_scheme() + " / solve = " + options["mcmc-solve"].as < string > ());
 
 	pbwt_auto = options["pbwt-modulo"].defaulted() && options["pbwt-depth"].defaulted();
 	if (!pbwt_auto)

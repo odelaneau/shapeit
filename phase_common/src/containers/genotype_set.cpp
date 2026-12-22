@@ -91,10 +91,10 @@ unsigned long genotype_set::numberOfSegments() {
 	return size;
 }
 
-void genotype_set::solve() {
+void genotype_set::solve(bool conditional) {
 	tac.clock();
-	for (int i = 0 ; i < vecG.size() ; i ++) vecG[i]->solve();
-	vrb.bullet("HAP solving (" + stb.str(tac.rel_time()*1.0/1000, 2) + "s)");
+	for (int i = 0 ; i < vecG.size() ; i ++) vecG[i]->solve(conditional);
+	vrb.bullet(std::string("HAP solving [") + (conditional?"conditional":"joint") + "] (" + stb.str(tac.rel_time()*1.0/1000, 2) + "s)");
 }
 
 //counts[0] : # observed mendel errors
