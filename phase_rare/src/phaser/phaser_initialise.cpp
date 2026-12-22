@@ -81,4 +81,5 @@ void phaser::read_files_and_initialise() {
 	vrb.bullet("Emission probability = " + stb.str(rare_genotype::ed));
 	*/
 	H.transposeHaplotypes_V2H();
+	report_memory("post-read");
 }

@@ -78,6 +78,7 @@ public:
 	//METHODS
 	void hmmcompute(int, int);
 	void phase();
+	void report_memory(const std::string & tag);
 
 
 	//PARAMETERS

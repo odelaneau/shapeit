@@ -26,6 +26,7 @@
 
 void phaser::write_files_and_finalise() {
 	vrb.title("Finalization:");
+	report_memory("pre-write");
 
 	//step0: multi-threading
 	if (options["thread"].as < int32_t > () > 1) pthread_mutex_destroy(&mutex_workers);

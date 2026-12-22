@@ -64,6 +64,17 @@ public:
 	std::vector < aligned_vector32 < float > > alpha;
 	aligned_vector32 < float > beta;
 
+	//VITERBI SCRATCH (reused across haps; grow-only)
+	aligned_vector32 < float > viterbi_probs;
+	aligned_vector32 < uint8_t > viterbi_switch;
+	std::vector < int32_t > viterbi_maxiprev;
+
+	//ALPHA SPARSITY DIAGNOSTICS (sampled; accumulated over measured variants)
+	uint64_t spars_nvar = 0;
+	double spars_sum_n99 = 0.0, spars_sum_n999 = 0.0, spars_sum_n9999 = 0.0;
+	double spars_sum_frac999 = 0.0, spars_sum_nstates = 0.0;
+	uint32_t spars_max_n999 = 0;
+
 public:
 	//CONSTRUCTOR/DESTRUCTOR
 	hmm_scaffold(variant_map & _V, genotype_set & _G, conditioning_set & _C, hmm_parameters & _M);
@@ -73,6 +84,7 @@ public:
 	double forward();
 	void backward(std::vector < std::vector < uint32_t > > & cevents, std::vector < int32_t > & vpath);
 	void viterbi(std::vector < int32_t > & path);
+	void measure_alpha_sparsity();
 
 };
 

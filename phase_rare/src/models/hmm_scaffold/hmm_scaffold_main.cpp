@@ -108,6 +108,38 @@ double hmm_scaffold::forward() {
 	return loglik;
 }
 
+//Diagnostic: how peaked is the forward vector per variant? For each scaffold variant,
+//count how many (top) states are needed to capture 99% / 99.9% / 99.99% of the mass.
+//Call after forward() (alpha holds all L columns). Accumulates into member counters.
+void hmm_scaffold::measure_alpha_sparsity() {
+	std::vector < float > tmp(nstates);
+	for (int32_t vs = 0 ; vs < C.n_scaffold_variants ; vs ++) {
+		double tot = 0.0;
+		for (uint32_t k = 0 ; k < nstates ; k ++) { tmp[k] = alpha[vs][k]; tot += alpha[vs][k]; }
+		if (tot <= 0.0) continue;
+		std::sort(tmp.begin(), tmp.end(), std::greater<float>());
+		int32_t n99 = -1, n999 = -1, n9999 = -1;
+		double cum = 0.0;
+		for (uint32_t i = 0 ; i < nstates ; i ++) {
+			cum += tmp[i];
+			const double f = cum / tot;
+			if (n99   < 0 && f >= 0.99)   n99   = i + 1;
+			if (n999  < 0 && f >= 0.999)  n999  = i + 1;
+			if (n9999 < 0 && f >= 0.9999) { n9999 = i + 1; break; }
+		}
+		if (n99   < 0) n99   = nstates;
+		if (n999  < 0) n999  = nstates;
+		if (n9999 < 0) n9999 = nstates;
+		spars_sum_n99     += n99;
+		spars_sum_n999    += n999;
+		spars_sum_n9999   += n9999;
+		spars_sum_frac999 += (double)n999 / nstates;
+		spars_sum_nstates += nstates;
+		if ((uint32_t)n999 > spars_max_n999) spars_max_n999 = n999;
+		spars_nvar ++;
+	}
+}
+
 void hmm_scaffold::backward(vector < vector < uint32_t > > & cevents, vector < int32_t > & vpath) {
 	float sum = 0.0f, scale = 0.0f;
 	const uint32_t nstatesMD8 = (nstates / 8) * 8;
@@ -209,53 +241,76 @@ void hmm_scaffold::backward(vector < vector < uint32_t > > & cevents, vector < i
 }
 
 void hmm_scaffold::viterbi(vector < int32_t > & path) {
-	float sum, scale, maxv_prev, maxv_curr;
-	int32_t maxi_curr, maxi_prev;
-	vector < vector < int32_t > > _viterbi_paths = vector < vector < int32_t > > (C.n_scaffold_variants, vector < int32_t > (nstates, 0));
-	vector < float > _viterbi_probs = vector < float > (nstates, 0.0f);
+	float sum, scale, maxv_prev = 0.0f, maxv_curr;
+	int32_t maxi_curr, maxi_prev = -1;
+	const uint32_t nstatesMD8 = (nstates / 8) * 8;
+	const __m256i _vshift_count = _mm256_set_epi32(31,30,29,28,27,26,25,24);
+
+	//Grow-only reusable scratch. Back-pointers stored compactly: one switch/stay
+	//bit per state (stride bytes/variant) + one maxi_prev value per variant.
+	const size_t stride = (nstates + 7) / 8;
+	if (viterbi_probs.size() < nstates) viterbi_probs.resize(nstates);
+	if (viterbi_switch.size() < (size_t)C.n_scaffold_variants * stride) viterbi_switch.resize((size_t)C.n_scaffold_variants * stride);
+	if (viterbi_maxiprev.size() < (size_t)C.n_scaffold_variants) viterbi_maxiprev.resize(C.n_scaffold_variants);
 
 	//FORWARD PASS
 	for (int32_t vs = 0 ; vs < C.n_scaffold_variants ; vs ++) {
 		const std::array < float, 2 > emit = { match_prob[C.Hhap.get(hap, vs)], match_prob[1-C.Hhap.get(hap, vs)] };
+		const __m256 _emit0 = _mm256_set1_ps(emit[0]);
+		const __m256 _emit1 = _mm256_set1_ps(emit[1]);
 
 		if (!vs) {
-			maxi_curr = -1;
-			sum = maxv_curr = 0.0f;
-			for (int32_t k = 0; k < nstates ; k ++) {
-				_viterbi_probs[k] = emit[Hvar.get(vs, k)];
-				if (_viterbi_probs[k] > maxv_curr) {
-					maxv_curr = _viterbi_probs[k];
-					maxi_curr = k;
-				}
-				sum += _viterbi_probs[k];
+			int32_t offset = 0;
+			for (int32_t k = 0 ; k < nstatesMD8 ; k += 8) {
+				const __m256i _mask = _mm256_sllv_epi32(_mm256_set1_epi32((uint32_t )Hvar.getByte(vs, k)), _vshift_count);
+				const __m256 _emiss = _mm256_blendv_ps(_emit0, _emit1, _mm256_castsi256_ps(_mask));
+				_mm256_store_ps(&viterbi_probs[k], _emiss);
+				offset += 8;
 			}
+			for (; offset < nstates ; offset ++) viterbi_probs[offset] = emit[Hvar.get(vs, offset)];
 		} else {
-			maxi_curr = -1;
 			scale = 1.0f / sum;
-			sum = maxv_curr = 0.0f;
+			const float prob_yrecomb = M.t[vs-1] * maxv_prev * scale;
+			const __m256 _yr = _mm256_set1_ps(prob_yrecomb);
+			const __m256 _Mnt = _mm256_set1_ps(M.nt[vs-1]);
+			const __m256 _scale = _mm256_set1_ps(scale);
+			uint8_t * srow = &viterbi_switch[(size_t)vs * stride];
+			viterbi_maxiprev[vs] = maxi_prev;
 
-			for (int32_t k = 0 ; k < nstates ; k ++) {
-
-				float prob_yrecomb = M.t[vs-1] * maxv_prev * scale;
-				float prob_nrecomb = M.nt[vs-1] * _viterbi_probs[k] * scale;
-
-				if (prob_yrecomb > prob_nrecomb) {		// I switch copying from the most likely state
-					_viterbi_probs[k] = prob_yrecomb;
-					_viterbi_paths[vs][k] = maxi_prev;
-				} else {								// I stay copying from the same state
-					_viterbi_probs[k] = prob_nrecomb;
-					_viterbi_paths[vs][k] = k;
-				}
-
-				_viterbi_probs[k] *= emit[Hvar.get(vs, k)];
-
-				if (_viterbi_probs[k] > maxv_curr) {
-					maxv_curr = _viterbi_probs[k];
-					maxi_curr = k;
-				}
-
-				sum += _viterbi_probs[k];
+			int32_t offset = 0;
+			for (int32_t k = 0 ; k < nstatesMD8 ; k += 8) {
+				//nrecomb keeps original mul association: (M.nt * prob) * scale
+				const __m256 _prob = _mm256_load_ps(&viterbi_probs[k]);
+				const __m256 _nr = _mm256_mul_ps(_mm256_mul_ps(_Mnt, _prob), _scale);
+				const __m256 _sw = _mm256_cmp_ps(_yr, _nr, _CMP_GT_OQ);	// switch where yr > nr
+				const __m256 _sel = _mm256_blendv_ps(_nr, _yr, _sw);
+				const __m256i _mask = _mm256_sllv_epi32(_mm256_set1_epi32((uint32_t )Hvar.getByte(vs, k)), _vshift_count);
+				const __m256 _emiss = _mm256_blendv_ps(_emit0, _emit1, _mm256_castsi256_ps(_mask));
+				_mm256_store_ps(&viterbi_probs[k], _mm256_mul_ps(_sel, _emiss));
+				//switch bits: lane j -> bit j of the byte for states [k, k+8)
+				srow[k>>3] = (uint8_t) _mm256_movemask_ps(_sw);
+				offset += 8;
 			}
+			if (offset < nstates) {
+				uint8_t tail = 0;
+				for (int32_t j = 0 ; offset < nstates ; offset ++, j ++) {
+					const float prob_nrecomb = M.nt[vs-1] * viterbi_probs[offset] * scale;
+					float sel;
+					if (prob_yrecomb > prob_nrecomb) { sel = prob_yrecomb; tail |= (1u << j); }
+					else sel = prob_nrecomb;
+					viterbi_probs[offset] = sel * emit[Hvar.get(vs, offset)];
+				}
+				srow[nstatesMD8>>3] = tail;
+			}
+		}
+
+		//Argmax + sum: ascending scan reproduces original tie-break and summation order
+		maxi_curr = -1;
+		sum = maxv_curr = 0.0f;
+		for (int32_t k = 0 ; k < nstates ; k ++) {
+			const float v = viterbi_probs[k];
+			if (v > maxv_curr) { maxv_curr = v; maxi_curr = k; }
+			sum += v;
 		}
 
 		maxi_prev = maxi_curr;
@@ -264,6 +319,9 @@ void hmm_scaffold::viterbi(vector < int32_t > & path) {
 
 	//BACKTRACKING PASS
 	path = vector < int32_t > (C.n_scaffold_variants, maxi_curr);
-	for (int32_t vs = C.n_scaffold_variants - 1 ; vs > 0; vs --)
-		path[vs-1] = _viterbi_paths[vs][path[vs]];
+	for (int32_t vs = C.n_scaffold_variants - 1 ; vs > 0; vs --) {
+		const int32_t k = path[vs];
+		const uint8_t * srow = &viterbi_switch[(size_t)vs * stride];
+		path[vs-1] = ((srow[k>>3] >> (k&7)) & 1) ? viterbi_maxiprev[vs] : k;
+	}
 }
